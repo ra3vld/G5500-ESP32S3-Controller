@@ -316,7 +316,7 @@ void Application::controllerLoop() {
     stageStartedUs=micros();
   };
   ota_.service();
-  ota_.serviceRemote(!runtime_.recovery && !runtime_.hardwareTrial && !runtime_.networkTrial &&
+  ota_.serviceRemote(!network_.rotatorIspActive() && !runtime_.recovery && !runtime_.hardwareTrial && !runtime_.networkTrial &&
     !runtime_.setup.required && !runtime_.controller.controlActive() && !runtime_.controller.sequenceCount() &&
     (!runtime_.hud.isHud() || !runtime_.hud.active() || runtime_.hud.active()->fresh(millis())));
   checkpoint("ota");
@@ -324,7 +324,7 @@ void Application::controllerLoop() {
   checkpoint("commandReplies");
   device_api_.serviceNetworkTrial(millis());
   checkpoint("networkTrial");
-  if(restart_.consume(millis()) || ota_.readyToRestart()) {
+  if(!network_.rotatorIspActive() && (restart_.consume(millis()) || ota_.readyToRestart())) {
     if (!storage_.serviceRuntimeSpeeds(runtime_,millis(),true))
       diagnostics_.dbgPrintln("[Speed NVS] save before restart failed");
     if(storage_.finishHardwareBoot(runtime_))ESP.restart();

@@ -219,6 +219,7 @@ static constexpr char ESSENTIAL_NETWORK_PAGE[] PROGMEM = R"HTML(
 <label><input id="openAp" type="checkbox"> Сделать точку доступа открытой, без пароля</label>
 <p class="small">Пароль должен содержать 8–63 символа. Сохранение останавливает привод и перезапускает устройство.</p>
 <button>Сохранить пароль AP и перезапустить</button></fieldset></form></section>
+<p class="small"><a href="/pd3050">Прошить плату PD-3050 через UART</a></p>
 <p class="small"><a href="/hardware">Постоянная или резервная AP, GPIO и Bluetooth</a> · <a href="/resetdiag">Причина последнего сброса</a></p>
 <script>
 'use strict';

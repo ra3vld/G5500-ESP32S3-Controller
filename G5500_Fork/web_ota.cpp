@@ -31,6 +31,9 @@ bool WebInterface::handleOtaRequest(std::string_view request) {
   if (method != "POST" || !ota_.authorized(httpHeader(request, "x-ota-token"))) {
     web_.send(403, "application/json", "{\"error\":\"ota_token\"}"); return true;
   }
+  if (network_.rotatorIspActive()) {
+    web_.send(409, "application/json", "{\"error\":\"rotator_isp_active\"}"); return true;
+  }
   const auto parameter = query == url.npos ? std::string_view{} : url.substr(query + 1);
   const auto body = request.substr(request.find("\r\n\r\n") + 4);
   const char *error = "invalid_request";

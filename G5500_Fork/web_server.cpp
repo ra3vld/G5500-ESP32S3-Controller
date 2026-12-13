@@ -6,6 +6,7 @@
 #include "diagnostic_pages.hpp"
 #include "web_assets.hpp"
 #include "web_encoding.hpp"
+#include "pd3050_installer_page.hpp"
 #ifdef ARDUINO
 #include "src/shack-libs/protocol/firmware/shack_wire.hpp"
 #endif
@@ -90,6 +91,30 @@ void WebInterface::setupWeb() {
       return true;
     }
 #endif
+    if (!self.runtime_.recovery && request.starts_with("GET /pd3050 ")) {
+      self.web_.sendFixed(200, "text/html; charset=utf-8",
+                          reinterpret_cast<const char *>(pd3050::installerPage), sizeof pd3050::installerPage, false, true);
+      return true;
+    }
+    if (request.starts_with("POST /api/pd3050-isp ")) {
+      auto reply = pd3050::error(403, "Доступ закрыт.");
+      const auto origin = httpHeader(request, "origin"), host = httpHeader(request, "host");
+      const bool sameOrigin = origin.empty() ||
+          (origin.starts_with("http://") && origin.substr(7) == host) ||
+          (origin.starts_with("https://") && origin.substr(8) == host);
+      if (sameOrigin && httpHeader(request, "x-pd3050-isp") == "1" && !self.runtime_.recovery) {
+        const auto command = request.substr(request.find("\r\n\r\n") + 4);
+        if (command.empty() || command.size() > 256) reply = pd3050::error(400, "Неверный размер команды.");
+        else if (command == "open" && (self.ota_.locked() || self.ota_.remoteBusy() ||
+                 self.restart_.pending() || self.runtime_.hardwareTrial || self.runtime_.networkTrial))
+          reply = pd3050::error(409, "Завершите обновление или перезапуск пульта.");
+        else reply = self.network_.rotatorIspRequest(command);
+      }
+      // sendFixed may continue writing after this callback returns.
+      std::memcpy(self.statusBuffer_, reply.text, reply.size);
+      self.web_.sendFixed(reply.status, "text/plain; charset=utf-8", self.statusBuffer_, reply.size);
+      return true;
+    }
     return self.handleStaticRequest(request) || self.handleMqttRequest(request) || self.handleHardwareRequest(request) ||
         (!self.runtime_.recovery && self.handleOtaRequest(request));
   },this);

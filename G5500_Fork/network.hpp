@@ -28,6 +28,9 @@
 #include <atomic>
 #include <WiFiServer.h>
 #include "tcp_reply.hpp"
+#ifdef ARDUINO
+#include "pd3050_isp_bridge.hpp"
+#endif
 namespace forkrot {
 class MqttService;
 class Network : public HudTransport {
@@ -37,6 +40,10 @@ public:
       : runtime_(runtime), actions_(actions), calibration_(calibration), hardware_(hardware),
         diagnostics_(diagnostics) {}
   bool beginSerial();
+#ifdef ARDUINO
+  pd3050::Reply rotatorIspRequest(std::string_view command);
+  bool rotatorIspActive() const { return rotatorIsp_.active(); }
+#endif
   void beginHud();
   void setMqttService(MqttService *service) { mqtt_=service; }
   void serviceHud(bool advanceSimulation = true);
@@ -119,6 +126,10 @@ private:
   void serviceUartTx();
   std::unique_ptr<Rs485Reply> rs485Reply_;
   UartReply uartReply_;
+  ApiLineBuffer pcSerialReceiver_;
+#ifdef ARDUINO
+  pd3050::IspBridge rotatorIsp_;
+#endif
   void sendReply(const String &s);
   void processGs232Command(std::string_view input);
   bool processCommandApi(std::string_view input, uint8_t port);

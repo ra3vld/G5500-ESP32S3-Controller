@@ -20,6 +20,7 @@
 namespace forkrot {
 using namespace board;
 size_t Network::uartWrite(const uint8_t *data,size_t size) {
+  if (rotatorIspActive()) return 0;
   if(MODBUS_RTU_SUPPORT && modbus_ && runtime_.modbus.pc)return 0;
   if(RS485_SUPPORT && rs485Reply_)return rs485Reply_->write(data,size);
   // Streaming API/diagnostics must wait behind complete GS-232 replies.
@@ -28,6 +29,7 @@ size_t Network::uartWrite(const uint8_t *data,size_t size) {
   return available>0?Serial0.write(data,std::min(size,size_t(available))):0;
 }
 void Network::serviceUartTx() {
+  if (rotatorIspActive()) return;
   if(runtime_.controller.hardware.pins.uartTx<0 || (MODBUS_RTU_SUPPORT && modbus_ && runtime_.modbus.pc))return;
   const int available=Serial0.availableForWrite();
   const size_t capacity=available>0?size_t(available):0;
@@ -57,6 +59,7 @@ void Network::reportAllocationFailures() {
   // Emit the captured caller before the automatic reboot clears RAM. This
   // path uses fixed buffers and never sends diagnostics onto a Modbus bus.
 #if !FORK_NATIVE_USB
+  if (rotatorIspActive()) return;
   if(runtime_.controller.hardware.pins.uartTx<0 || (MODBUS_RTU_SUPPORT && modbus_&&runtime_.modbus.pc))return;
 #endif
   static constexpr uint8_t newline[]={'\r','\n'};
@@ -194,7 +197,7 @@ void Network::sendReply(const String &s) {
     diagnostics_.dbgPrint("[BT TX] ");
     diagnostics_.dbgPrintln(s);
   } else {
-    if(runtime_.controller.hardware.pins.uartTx>=0) {
+    if(runtime_.controller.hardware.pins.uartTx>=0 && !rotatorIspActive()) {
       if(RS485_SUPPORT && rs485Reply_)uartWrite(reinterpret_cast<const uint8_t *>(s.c_str()),s.length());
       else {
         if(!uartReply_.push({s.c_str(),s.length()}))diagnostics_.dbgView("[UART TX] dropped: queue full",true);
@@ -317,6 +320,7 @@ void Network::processGs232Command(std::string_view input) {
 }
 
 void Network::handlePstRotatorSerial() {
+  rotatorIsp_.service(millis());
   serviceUartTx();
 #if FORK_NATIVE_USB
   static ApiLineBuffer usbReceiver;
@@ -334,11 +338,12 @@ void Network::handlePstRotatorSerial() {
     }
   }
 #endif
+  if (rotatorIspActive()) return;
   if((!RS485_SUPPORT && runtime_.controller.hardware.rs485()) || (!MODBUS_RTU_SUPPORT && runtime_.modbus.pc))return;
   if(MODBUS_RTU_SUPPORT && modbus_ && runtime_.modbus.pc){serviceModbusPc();return;}
   if ((runtime_.hud.config.uart && !runtime_.controller.hardware.hudRs485()) || runtime_.controller.hardware.pins.uartRx < 0 || runtime_.controller.hardware.pins.uartTx < 0)
     return;
-  static forkrot::ApiLineBuffer receiver;
+  auto &receiver = pcSerialReceiver_;
   static uint32_t serialEpoch = 0;
   if (serialEpoch != runtime_.hud.selectionEpoch) {
     serialEpoch = runtime_.hud.selectionEpoch;
@@ -1003,6 +1008,26 @@ uint32_t uartFormat(const UartConfig &port) {
   return port.stopBits==2?SERIAL_8N2:SERIAL_8N1;
 }
 }
+pd3050::Reply Network::rotatorIspRequest(std::string_view command) {
+  if (command != "open") return rotatorIsp_.request(command, millis());
+  const auto &hardware = runtime_.controller.hardware;
+  const auto &pins = hardware.pins;
+  if (runtime_.recovery || runtime_.setup.required || runtime_.controller.controlActive() ||
+      runtime_.controller.sequenceCount())
+    return pd3050::error(409, "Завершите движение и настройку пульта.");
+  if (pins.uartRx < 0 || pins.uartTx < 0 || hardware.rs485() || runtime_.modbus.pc || hudUart_)
+    return pd3050::error(409, "Для прошивки нужен свободный TTL-порт PC/GS-232.");
+  const auto &settings = runtime_.modbus.uart0;
+  const auto parity = settings.parity == 1 ? UART_PARITY_EVEN :
+                      settings.parity == 2 ? UART_PARITY_ODD : UART_PARITY_DISABLE;
+  const auto stop = settings.stopBits == 2 ? UART_STOP_BITS_2 : UART_STOP_BITS_1;
+  const auto reply = rotatorIsp_.open(UART_NUM_0, settings.baud, parity, stop, millis());
+  if (reply.status == 200) {
+    uartReply_.clear();
+    pcSerialReceiver_ = {};
+  }
+  return reply;
+}
 bool Network::beginSerial() {
   uartReply_.clear();
   const auto &config = runtime_.controller.hardware;
@@ -1022,6 +1047,9 @@ bool Network::beginSerial() {
       digitalWrite(config.pins.uartDe, LOW);
       pinMode(config.pins.uartDe, OUTPUT);
       Serial0.setTxBufferSize(2048);
+    } else if (WEB_INTERFACE_ENABLED) {
+      // ISP calibration sends a pulse while its frame is still in flight.
+      Serial0.setTxBufferSize(512);
     }
     if (runtime_.hud.config.uart && !config.hudRs485()) {
       if (config.pins.hudReady>=0) pinMode(config.pins.hudReady,INPUT);
